@@ -1,0 +1,18 @@
+name: Integration tests
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build
+      - run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:8000/api/overview > overview.json; then break; fi
+            sleep 2
+          done
+          python -c 'import json; assert json.load(open("overview.json"))["metrics"]["events"] == 10000'
+      - run: docker compose exec -T app python pipeline.py
+      - run: curl -fsS http://localhost:8000/api/overview | python -c 'import sys,json; assert json.load(sys.stdin)["metrics"]["events"] == 10000'
+      - run: docker compose logs
+        if: always()
