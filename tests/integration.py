@@ -1,0 +1,19 @@
+from pipeline import ingest,connect
+from datetime import datetime,timezone
+row=("test-1",1,"test","test/repo","PushEvent",datetime.now(timezone.utc))
+assert ingest("test","one",[row,row,None])=={"status":"success","received":3,"inserted":1,"rejected":1}
+assert ingest("test","one",[row])["status"]=="already_loaded"
+def broken():
+    yield ("test-2",*row[1:])
+    raise RuntimeError("simulated failure")
+try:
+    ingest("test","failure",broken())
+except RuntimeError:
+    pass
+else:
+    raise AssertionError("expected failure")
+with connect() as c:
+    assert c.execute("SELECT count(*) FROM events WHERE source='test'").fetchone()[0]==1
+    assert c.execute("SELECT count(*) FROM rejected_records JOIN runs ON runs.id=run_id WHERE source='test'").fetchone()[0]==1
+    assert c.execute("SELECT status FROM runs WHERE source='test' AND batch='failure'").fetchone()[0]=="failed"
+print("Database reliability checks passed")
