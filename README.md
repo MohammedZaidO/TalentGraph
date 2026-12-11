@@ -1,4 +1,4 @@
-# TalentGraph 2.0
+# TalentGraph 2.1
 
 Developer activity intelligence and data engineering | Python · PostgreSQL · FastAPI · Docker
 
@@ -41,6 +41,23 @@ Select Public GitHub activity in the dashboard. Repeating a successful batch ski
 | events | Source-separated activity records |
 | developers | Aggregated actor activity view |
 | runs | Batch status, counts and errors |
+
+## Reliability and observability (2.1)
+
+- Bounded HTTP retries for connection failures, timeouts and transient HTTP statuses (429, 500, 502, 503, 504), with 1/2/4-second backoff.
+- Strict record validation and rejection diagnostics (record ordinal and reason; raw payloads are deliberately not retained).
+- Transactional batch rollback and duplicate-safe event storage.
+- Pipeline control centre and GET /api/health: batch outcomes, rejected records, duplicates, duration and throughput from PostgreSQL.
+- Failed batches do not retain partial event or rejection writes. Stream interruptions roll back the batch; rerun the hour to recover. Retries cover request establishment, not mid-stream failures.
+- Existing databases migrate additively on startup.
+
+Run reliability tests inside the container:
+
+```sh
+docker compose exec app python -m unittest discover -s tests -p test_reliability.py
+```
+
+CI also exercises rollback and rejection logging on a fresh test database. Integration results for this release are pending verification.
 
 ## Verification
 
