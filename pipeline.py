@@ -1,4 +1,5 @@
-import os, gzip, json, random
+import os, gzip, json, random, time
+from reliability import validate, retry_get
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import requests
@@ -20,7 +21,7 @@ def demo():
 
 def archive(hour):
     datetime.strptime(hour,"%Y-%m-%d-%H")
-    with requests.get(f"https://data.gharchive.org/{hour}.json.gz",stream=True,timeout=(15,120)) as response:
+    with retry_get(f"https://data.gharchive.org/{hour}.json.gz") as response:
         response.raise_for_status()
         with gzip.GzipFile(fileobj=response.raw) as stream:
             for line in stream:
@@ -41,8 +42,10 @@ def ingest(source,batch,records):
             with c.transaction():
                 for row in records:
                     received+=1
-                    if not row or not row[2] or not row[3]:
+                    reason=validate(row)
+                    if reason:
                         rejected+=1
+                        c.execute("INSERT INTO rejected_records(run_id,record_number,reason) VALUES (%s,%s,%s)",(run,received,reason))
                         continue
                     inserted+=c.execute("INSERT INTO events VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",(source,*row)).rowcount
             status="success"
