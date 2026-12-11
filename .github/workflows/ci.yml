@@ -14,5 +14,8 @@ jobs:
           python -c 'import json; assert json.load(open("overview.json"))["metrics"]["events"] == 10000'
       - run: docker compose exec -T app python pipeline.py
       - run: curl -fsS http://localhost:8000/api/overview | python -c 'import sys,json; assert json.load(sys.stdin)["metrics"]["events"] == 10000'
+      - run: docker compose exec -T app python -m unittest discover -s tests -p test_reliability.py
+      - run: docker compose exec -T app python -m tests.integration
+      - run: curl -fsS http://localhost:8000/api/health
       - run: docker compose logs
         if: always()
