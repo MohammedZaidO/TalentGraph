@@ -12,14 +12,33 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+
   app:
     build: .
     environment:
       DATABASE_URL: postgresql://talent:localdemo@db/talentgraph
+      PREFECT_LOGGING_LEVEL: WARNING
     ports:
       - '127.0.0.1:8000:8000'
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      test: [CMD-SHELL, 'python -c "import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:8000/api/health\", timeout=3)"']
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  orchestrator:
+    build: .
+    profiles: ["orchestration"]
+    environment:
+      DATABASE_URL: postgresql://talent:localdemo@db/talentgraph
+      PREFECT_LOGGING_LEVEL: INFO
+    command: ["python", "orchestration.py", "--flow", "health"]
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   data:

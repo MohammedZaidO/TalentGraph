@@ -16,6 +16,11 @@ jobs:
       - run: curl -fsS http://localhost:8000/api/overview | python -c 'import sys,json; assert json.load(sys.stdin)["metrics"]["events"] == 10000'
       - run: docker compose exec -T app python -m unittest discover -s tests -p test_reliability.py
       - run: docker compose exec -T app python -m tests.integration
-      - run: curl -fsS http://localhost:8000/api/health
+      - run: docker compose exec -T app pytest -v tests/
+      - run: curl -fsS http://localhost:8000/api/health > /dev/null
+      - run: curl -fsS http://localhost:8000/api/quality > /dev/null
+      - run: curl -fsS http://localhost:8000/api/lineage > /dev/null
+      - run: curl -fsS http://localhost:8000/api/trends > /dev/null
+      - run: curl -fsS http://localhost:8000/metrics | grep -q "talentgraph_events_total"
       - run: docker compose logs
         if: always()
