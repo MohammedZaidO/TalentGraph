@@ -34,6 +34,11 @@ def health(source: str=Query("demo",pattern="^(demo|github)$")):
     "rejections":query("SELECT reason,count(*) AS total FROM rejected_records JOIN runs ON runs.id=rejected_records.run_id WHERE source=%s GROUP BY reason ORDER BY total DESC",(source,)),
     "summary":query("SELECT count(*) AS batches,count(*) FILTER (WHERE status='success') AS successful,count(*) FILTER (WHERE status='failed') AS failed,coalesce(sum(received) FILTER (WHERE status='success'),0) AS processed,coalesce(sum(rejected) FILTER (WHERE status='success'),0) AS rejected,coalesce(sum(duplicates),0) AS duplicates FROM run_health WHERE source=%s",(source,))[0]}
 
+@app.get("/api/quality")
+def quality(source: str=Query("demo",pattern="^(demo|github)$")):
+    return {"batches":query("SELECT * FROM batch_quality WHERE source=%s ORDER BY id DESC LIMIT 20",(source,)),
+            "freshness":query("SELECT max(occurred) latest_event, max(occurred) FILTER (WHERE run_id IS NOT NULL) latest_traced_event FROM events WHERE source=%s",(source,))[0]}
+
 @app.get("/api/developers")
 def developers(source: str=Query("demo",pattern="^(demo|github)$"),q:str="",limit:int=Query(50,ge=1,le=200),offset:int=Query(0,ge=0)):
     return query("SELECT * FROM developers WHERE source=%s AND login ILIKE %s ORDER BY events DESC,actor_id LIMIT %s OFFSET %s",(source,"%"+q+"%",limit,offset))

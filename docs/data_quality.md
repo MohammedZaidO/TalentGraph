@@ -1,0 +1,2 @@
+# Data quality development preview
+New events retain their originating run ID. Legacy events retain NULL lineage. Duplicate outcomes are independently recorded; failed transactions roll back evidence. The batch_quality view compares committed evidence to run counters. WARN denotes legacy, empty or rejected batches; FAIL denotes failed or inconsistent batches. GET /api/quality exposes recent batches and source-specific event timestamps. Freshness thresholds, dashboard and recovery remain pending. CI verification pending.

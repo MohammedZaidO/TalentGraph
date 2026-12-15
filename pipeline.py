@@ -37,7 +37,7 @@ def ingest(source,batch,records):
         if c.execute("SELECT 1 FROM runs WHERE source=%s AND batch=%s AND status='success'",(source,batch)).fetchone():
             return {"status":"already_loaded"}
         run=c.execute("INSERT INTO runs(source,batch,status) VALUES (%s,%s,'running') RETURNING id",(source,batch)).fetchone()[0]
-        received=inserted=rejected=0
+        received=inserted=rejected=duplicates=0
         try:
             with c.transaction():
                 for row in records:
@@ -47,14 +47,19 @@ def ingest(source,batch,records):
                         rejected+=1
                         c.execute("INSERT INTO rejected_records(run_id,record_number,reason) VALUES (%s,%s,%s)",(run,received,reason))
                         continue
-                    inserted+=c.execute("INSERT INTO events VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",(source,*row)).rowcount
+                    count=c.execute("INSERT INTO events(source,id,actor_id,login,repo,kind,occurred,run_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",(source,*row,run)).rowcount
+                    inserted+=count
+                    if not count:
+                        duplicates+=1
+                        c.execute("INSERT INTO duplicate_records VALUES (%s,%s,%s)",(run,received,row[0]))
             status="success"
             error=None
         except Exception as exc:
             status="failed"
             error=type(exc).__name__
             inserted=0
-        c.execute("UPDATE runs SET ended=now(),status=%s,received=%s,inserted=%s,rejected=%s,error=%s WHERE id=%s",(status,received,inserted,rejected,error,run))
+            duplicates=None
+        c.execute("UPDATE runs SET ended=now(),status=%s,received=%s,inserted=%s,rejected=%s,duplicate_count=%s,error=%s WHERE id=%s",(status,received,inserted,rejected,duplicates,error,run))
     if status=="failed":
         raise RuntimeError(error)
     return {"status":status,"received":received,"inserted":inserted,"rejected":rejected}
