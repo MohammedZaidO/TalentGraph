@@ -1,10 +1,632 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TalentGraph | Intelligence</title><style>
-*{box-sizing:border-box}body{margin:0;background:#0b1220;color:#e6edf7;font:15px system-ui}main{max-width:1350px;margin:auto;padding:30px}header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap}h1{letter-spacing:-1px;margin:0}small,p{color:#a3b4cc}a{color:#72d6ed}select,input{background:#17253a;color:white;border:1px solid #40516b;padding:10px;border-radius:8px}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:20px 0}.panel{background:#142034;border:1px solid #293b54;border-radius:14px;padding:20px;overflow:auto}.metric{font-size:32px;font-weight:700;color:#79e2d0}h2{font-size:17px;margin-top:0}.bar{height:9px;background:#36b9ce;border-radius:8px;margin:5px 0 12px}table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;padding:10px;border-bottom:1px solid #30405a}svg{width:100%;height:170px}.wide{grid-column:1/-1}button{background:#36b9ce;border:0;padding:10px;border-radius:8px;cursor:pointer}#notice{color:#f9ca78}</style><main><header><div><h1>TalentGraph <small>2.1</small></h1><p>Developer activity intelligence · Warehouse observability</p></div><div><select id="source"><option value="demo">Synthetic demo</option><option value="github">Public GitHub activity</option></select> <a href="/docs">API docs</a></div></header><p id="notice" role="status"></p><section id="metrics"></section><section><article class="panel"><h2>Activity over time</h2><div id="trend"></div></article><article class="panel"><h2>Event distribution</h2><div id="types"></div></article><article class="panel"><h2>Most active repositories</h2><div id="repos"></div></article></section><section><article class="panel"><h2>Data quality</h2><div id="quality"></div></article><article class="panel"><h2>Ingestion history</h2><div id="runs"></div></article></section><section><article class="panel wide"><h2>Pipeline control centre</h2><div id="health"></div><h2>Run performance</h2><div id="performance"></div><h2>Rejection reasons</h2><div id="rejects"></div></article></section><article class="panel"><h2>Developer explorer</h2><input id="search" placeholder="Search username" aria-label="Search username"> <button id="go">Search</button><div id="developers"></div></article></main><script>
-const $=id=>document.getElementById(id), esc=v=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const table=(rows,cols)=>'<table><thead><tr>'+cols.map(c=>'<th>'+esc(c)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+cols.map(c=>'<td>'+esc(r[c])+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
-const bars=(rows,key)=>rows.map(r=>esc(r[key])+' · '+Number(r.total).toLocaleString()+'<div class="bar" style="width:'+100*r.total/Math.max(1,...rows.map(x=>x.total))+'%"></div>').join('')||'No data';
-async function get(path){let r=await fetch(path);if(!r.ok)throw Error('API request failed');return r.json()}
-async function search(){try{let rows=await get('/api/developers?source='+$('source').value+'&q='+encodeURIComponent($('search').value));$('developers').innerHTML=table(rows,['login','events','repositories','last_seen'])}catch(e){$('notice').textContent=e.message}}
-async function refresh(){try{let s=$('source').value,d=await get('/api/overview?source='+s);$('notice').textContent=s==='demo'?'Synthetic data — not real developer profiles.':'Public activity only; not a hiring suitability score.';$('metrics').innerHTML=Object.entries(d.metrics).map(([k,v])=>'<article class="panel"><small>'+esc(k.replaceAll('_',' '))+'</small><div class="metric">'+Number(v).toLocaleString()+'</div></article>').join('');$('types').innerHTML=bars(d.types,'kind');$('repos').innerHTML=bars(d.repos,'repo');$('quality').innerHTML=table([d.quality],Object.keys(d.quality));$('runs').innerHTML=table(d.runs,['batch','status','received','inserted','rejected']);let a=d.activity,m=Math.max(1,...a.map(x=>x.total));$('trend').innerHTML=a.length?'<svg viewBox="0 0 400 160" role="img" aria-label="Daily activity trend"><polyline fill="none" stroke="#79e2d0" stroke-width="3" points="'+a.map((x,i)=>(10+i*380/Math.max(1,a.length-1))+','+(150-140*x.total/m)).join(' ')+'"/></svg><small>'+esc(a[0].day)+' — '+esc(a.at(-1).day)+'</small>':'No activity';let h=await get('/api/health?source='+s);if(s!==$('source').value)return;$('health').innerHTML=table([h.summary],Object.keys(h.summary));$('performance').innerHTML=table(h.runs,['batch','status','duplicates','duration_seconds','events_per_second']);$('rejects').innerHTML=bars(h.rejections,'reason');await search()}catch(e){$('notice').textContent=e.message}}
-$('source').onchange=refresh;$('go').onclick=search;$('search').onkeydown=e=>{if(e.key==='Enter')search()};refresh();
-</script></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>TalentGraph 2.2 · Talent Intelligence & Data Engineering</title>
+  <style>
+    :root {
+      --bg: #080f1e;
+      --surface: #101b2e;
+      --surface-2: #15233b;
+      --border: #233552;
+      --text: #e6edf7;
+      --muted: #93a6c2;
+      --accent: #2dd4bf;
+      --accent-2: #38bdf8;
+      --pass: #4ade80;
+      --warn: #fbbf24;
+      --fail: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
+    main { max-width: 1400px; margin: 0 auto; padding: 24px 28px 48px; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 16px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 24px;
+      letter-spacing: -0.5px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .version-tag {
+      font-size: 12px;
+      font-weight: 600;
+      color: #062825;
+      background: var(--accent);
+      padding: 2px 8px;
+      border-radius: 999px;
+      letter-spacing: 0;
+    }
+    .brand p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+    .controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+    select, input {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px 12px;
+      border-radius: 8px;
+      font: inherit;
+    }
+    button {
+      background: var(--accent);
+      color: #05201e;
+      font-weight: 600;
+      border: 0;
+      padding: 8px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font: inherit;
+    }
+    button.secondary {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    button.small { padding: 4px 9px; font-size: 12px; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    a.link-btn {
+      color: var(--accent-2);
+      text-decoration: none;
+      padding: 7px 11px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 13px;
+    }
+    a.link-btn:hover { background: var(--surface-2); }
+    #notice {
+      margin: 14px 0 18px;
+      padding: 10px 14px;
+      background: rgba(251, 191, 36, 0.08);
+      border: 1px solid rgba(251, 191, 36, 0.25);
+      border-radius: 10px;
+      color: #fde68a;
+      font-size: 13px;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+    .kpi-label { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .kpi-value { font-size: 28px; font-weight: 700; color: var(--accent); margin-top: 4px; }
+    .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+    .tab-btn {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid transparent;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-weight: 600;
+    }
+    .tab-btn.active {
+      background: var(--surface-2);
+      color: var(--text);
+      border-color: var(--border);
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; margin-bottom: 16px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-bottom: 16px; }
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+      overflow: auto;
+      margin-bottom: 16px;
+    }
+    .panel h2 {
+      margin: 0 0 12px;
+      font-size: 15px;
+      font-weight: 600;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .panel .sub { color: var(--muted); font-size: 12px; margin: -6px 0 12px; }
+    .bar-row { margin-bottom: 10px; }
+    .bar-meta { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px; }
+    .bar-track { height: 8px; background: var(--surface-2); border-radius: 999px; overflow: hidden; }
+    .bar-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); border-radius: 999px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11.5px;
+      background: var(--surface-2);
+      padding: 2px 6px;
+      border-radius: 5px;
+      color: #cbd5e1;
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+    }
+    .badge.PASS, .badge.success, .badge.fixed, .badge.replayed {
+      background: rgba(74, 222, 128, 0.14);
+      color: var(--pass);
+      border: 1px solid rgba(74, 222, 128, 0.3);
+    }
+    .badge.WARN, .badge.superseded, .badge.SYNTHETIC_FIXED, .badge.partial, .badge.pending {
+      background: rgba(251, 191, 36, 0.14);
+      color: var(--warn);
+      border: 1px solid rgba(251, 191, 36, 0.3);
+    }
+    .badge.FAIL, .badge.failed, .badge.STALE {
+      background: rgba(248, 113, 113, 0.14);
+      color: var(--fail);
+      border: 1px solid rgba(248, 113, 113, 0.3);
+    }
+    .badge.EMPTY, .badge.ignored {
+      background: rgba(147, 166, 194, 0.14);
+      color: var(--muted);
+      border: 1px solid rgba(147, 166, 194, 0.3);
+    }
+    .search-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+    .search-bar input { flex: 1; min-width: 200px; }
+    .pager { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 12.5px; color: var(--muted); }
+    svg.chart { width: 100%; height: 195px; display: block; }
+    .empty { color: var(--muted); font-size: 13px; padding: 12px 0; }
+    @media (max-width: 640px) {
+      main { padding: 16px; }
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">
+      <h1>TalentGraph <span class="version-tag">2.2</span></h1>
+      <p>Talent intelligence · Schema contracts · Batch lineage · Pipeline reliability</p>
+    </div>
+    <div class="controls">
+      <span id="sla-pill" class="badge EMPTY">SLA: —</span>
+      <select id="source" aria-label="Data source">
+        <option value="demo">Synthetic demo</option>
+        <option value="github">Public GitHub activity</option>
+      </select>
+      <button id="refresh-btn" class="secondary">Refresh</button>
+      <a class="link-btn" href="/docs" target="_blank" rel="noopener">OpenAPI</a>
+      <a class="link-btn" href="/metrics" target="_blank" rel="noopener">Metrics</a>
+    </div>
+  </header>
+
+  <div id="notice" role="status">Loading warehouse telemetry…</div>
+
+  <section id="kpi-strip" class="kpi-grid"></section>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab-btn active" role="tab" data-tab="overview">Overview &amp; Trends</button>
+    <button class="tab-btn" role="tab" data-tab="quality">Data Quality &amp; Quarantine</button>
+    <button class="tab-btn" role="tab" data-tab="lineage">Lineage &amp; Recovery</button>
+    <button class="tab-btn" role="tab" data-tab="health">Pipeline Health &amp; Prefect</button>
+  </nav>
+
+  <!-- TAB 1: OVERVIEW & TRENDS -->
+  <section id="tab-overview" class="tab-panel active">
+    <div class="grid-2">
+      <article class="panel">
+        <h2>Developer activity over time <span id="trend-range" style="font-size:12px;color:var(--muted);font-weight:400"></span></h2>
+        <div id="trend"></div>
+      </article>
+      <article class="panel">
+        <h2>Event distribution</h2>
+        <div id="types"></div>
+      </article>
+    </div>
+    <div class="grid-2">
+      <article class="panel">
+        <h2>Technology &amp; ecosystem signals</h2>
+        <p class="sub" id="trends-method"></p>
+        <div id="ecosystems"></div>
+      </article>
+      <article class="panel">
+        <h2>Most active repositories</h2>
+        <div id="repos"></div>
+      </article>
+    </div>
+    <article class="panel">
+      <h2>Developer activity directory</h2>
+      <div class="search-bar">
+        <input id="search" type="search" placeholder="Search developer login (e.g. demo-dev-1)…">
+        <button id="go">Search</button>
+      </div>
+      <div id="developers"></div>
+      <div class="pager">
+        <button id="prev-page" class="secondary small">Previous</button>
+        <span id="page-info">Page 1</span>
+        <button id="next-page" class="secondary small">Next</button>
+      </div>
+    </article>
+  </section>
+
+  <!-- TAB 2: DATA QUALITY & QUARANTINE -->
+  <section id="tab-quality" class="tab-panel">
+    <div class="grid-2">
+      <article class="panel">
+        <h2>Active schema contract</h2>
+        <div id="contract-info"></div>
+      </article>
+      <article class="panel">
+        <h2>Freshness &amp; lineage coverage</h2>
+        <div id="freshness-info"></div>
+      </article>
+    </div>
+    <article class="panel">
+      <h2><span>Batch quality reconciliation (<code>batch_quality</code>)</span></h2>
+      <p class="sub">Compares run counters against committed rows in <code>events</code>, <code>rejected_records</code>, and <code>duplicate_records</code>.</p>
+      <div id="batch-quality-table"></div>
+    </article>
+    <article class="panel">
+      <h2>Rejected-record quarantine</h2>
+      <div class="search-bar">
+        <select id="quarantine-filter">
+          <option value="all">All quarantine statuses</option>
+          <option value="pending">Pending only</option>
+          <option value="ignored">Ignored</option>
+          <option value="fixed">Fixed</option>
+          <option value="replayed">Replayed</option>
+        </select>
+        <span id="quarantine-summary" style="color:var(--muted);font-size:12.5px"></span>
+      </div>
+      <div id="quarantine-table"></div>
+    </article>
+  </section>
+
+  <!-- TAB 3: LINEAGE & RECOVERY -->
+  <section id="tab-lineage" class="tab-panel">
+    <article class="panel">
+      <h2>Ingestion manifests &amp; batch lineage</h2>
+      <p class="sub">Immutable provenance: pipeline version, contract hash, streaming SHA-256 input digest, and replay ancestry.</p>
+      <div id="manifests-table"></div>
+    </article>
+    <div class="grid-2">
+      <article class="panel">
+        <h2>Ingestion checkpoints</h2>
+        <div id="checkpoints-table"></div>
+      </article>
+      <article class="panel">
+        <h2>Operational audit log</h2>
+        <div id="audit-table"></div>
+      </article>
+    </div>
+  </section>
+
+  <!-- TAB 4: PIPELINE HEALTH & PREFECT -->
+  <section id="tab-health" class="tab-panel">
+    <article class="panel">
+      <h2>Pipeline reliability summary</h2>
+      <div id="health-summary"></div>
+    </article>
+    <div class="grid-2">
+      <article class="panel">
+        <h2>Run performance telemetry</h2>
+        <div id="performance-table"></div>
+      </article>
+      <article class="panel">
+        <h2>Rejection reason breakdown</h2>
+        <div id="rejects-bars"></div>
+      </article>
+    </div>
+    <article class="panel">
+      <h2>Prefect orchestration runs</h2>
+      <div id="orchestration-table"></div>
+    </article>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '—').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtNum = v => v === null || v === undefined ? '—' : Number(v).toLocaleString();
+const fmtShortHash = h => h ? '<code>' + esc(String(h).slice(0, 12)) + '</code>' : '—';
+const fmtTime = t => t ? esc(String(t).replace('T', ' ').slice(0, 19)) + 'Z' : '—';
+const badge = s => '<span class="badge ' + esc(s || 'EMPTY') + '">' + esc(s || '—') + '</span>';
+
+let devOffset = 0;
+const DEV_LIMIT = 25;
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (!r.ok) throw new Error('API ' + r.status + ': ' + path);
+  return r.json();
+}
+
+function renderBars(rows, labelKey, valueKey = 'total') {
+  if (!rows || !rows.length) return '<div class="empty">No data recorded yet for this source.</div>';
+  const maxVal = Math.max(1, ...rows.map(r => Number(r[valueKey] || 0)));
+  const sumVal = rows.reduce((acc, r) => acc + Number(r[valueKey] || 0), 0) || 1;
+  return rows.map(r => {
+    const val = Number(r[valueKey] || 0);
+    const pct = (100 * val / maxVal).toFixed(1);
+    const share = (100 * val / sumVal).toFixed(1);
+    return '<div class="bar-row">' +
+      '<div class="bar-meta"><span>' + esc(r[labelKey]) + '</span><span>' + fmtNum(val) + ' <span style="color:var(--muted)">(' + share + '%)</span></span></div>' +
+      '<div class="bar-track"><div class="bar-fill" style="width:' + pct + '%"></div></div>' +
+      '</div>';
+  }).join('');
+}
+
+function renderTable(rows, columns, emptyMsg = 'No records available.') {
+  if (!rows || !rows.length) return '<div class="empty">' + esc(emptyMsg) + '</div>';
+  const head = columns.map(c => '<th>' + esc(c.label) + '</th>').join('');
+  const body = rows.map(r => '<tr>' + columns.map(c => '<td>' + (c.render ? c.render(r[c.key], r) : esc(r[c.key])) + '</td>').join('') + '</tr>').join('');
+  return '<table><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table>';
+}
+
+function renderTrendChart(activity) {
+  if (!activity || !activity.length) {
+    $('trend-range').textContent = '';
+    return '<div class="empty">No activity timeline available.</div>';
+  }
+  const vals = activity.map(a => Number(a.total));
+  const maxV = Math.max(1, ...vals);
+  const w = 520, h = 185, padL = 42, padR = 12, padT = 14, padB = 26;
+  const plotW = w - padL - padR, plotH = h - padT - padB;
+  const pts = activity.map((a, i) => {
+    const x = padL + (activity.length === 1 ? plotW / 2 : i * plotW / (activity.length - 1));
+    const y = padT + plotH - (Number(a.total) / maxV) * plotH;
+    return [x, y, a];
+  });
+  const line = pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+  const area = padL + ',' + (padT + plotH) + ' ' + line + ' ' + pts[pts.length - 1][0].toFixed(1) + ',' + (padT + plotH);
+  const gridLines = [0, 0.5, 1].map(f => {
+    const gy = (padT + plotH - f * plotH).toFixed(1);
+    const gv = Math.round(f * maxV);
+    return '<line x1="' + padL + '" y1="' + gy + '" x2="' + (w - padR) + '" y2="' + gy + '" stroke="#233552" stroke-dasharray="3,3"/>' +
+           '<text x="' + (padL - 6) + '" y="' + (Number(gy) + 4) + '" fill="#93a6c2" font-size="10" text-anchor="end">' + gv + '</text>';
+  }).join('');
+  const dots = pts.map(p => '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="3" fill="#2dd4bf"><title>' + esc(p[2].day) + ': ' + fmtNum(p[2].total) + ' events</title></circle>').join('');
+  $('trend-range').textContent = activity[0].day + ' → ' + activity[activity.length - 1].day;
+  return '<svg class="chart" viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="Daily activity trend">' +
+    '<defs><linearGradient id="tgArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.32"/><stop offset="100%" stop-color="#2dd4bf" stop-opacity="0.02"/></linearGradient></defs>' +
+    gridLines +
+    '<polygon points="' + area + '" fill="url(#tgArea)"/>' +
+    '<polyline fill="none" stroke="#2dd4bf" stroke-width="2.4" points="' + line + '"/>' +
+    dots +
+    '</svg>';
+}
+
+async function loadDevelopers() {
+  const source = $('source').value;
+  const q = $('search').value.trim();
+  const rows = await api('/api/developers?source=' + source + '&q=' + encodeURIComponent(q) + '&limit=' + DEV_LIMIT + '&offset=' + devOffset);
+  $('developers').innerHTML = renderTable(rows, [
+    { key: 'login', label: 'Developer Login', render: v => '<code>' + esc(v) + '</code>' },
+    { key: 'actor_id', label: 'Actor ID' },
+    { key: 'events', label: 'Events', render: v => fmtNum(v) },
+    { key: 'repositories', label: 'Repositories', render: v => fmtNum(v) },
+    { key: 'last_seen', label: 'Last Seen (UTC)', render: v => fmtTime(v) }
+  ], 'No matching developers found.');
+  $('page-info').textContent = 'Page ' + (Math.floor(devOffset / DEV_LIMIT) + 1) + ' (' + rows.length + ' shown)';
+  $('prev-page').disabled = devOffset === 0;
+  $('next-page').disabled = rows.length < DEV_LIMIT;
+}
+
+async function loadQuarantine() {
+  const source = $('source').value;
+  const res = $('quarantine-filter').value;
+  const q = await api('/api/quarantine?source=' + source + '&resolution=' + res + '&limit=50');
+  $('quarantine-summary').textContent = 'Total: ' + fmtNum(q.summary.total) + ' · Pending: ' + fmtNum(q.summary.pending) + ' · Resolved: ' + fmtNum(q.summary.resolved);
+  $('quarantine-table').innerHTML = renderTable(q.records, [
+    { key: 'run_id', label: 'Run' },
+    { key: 'batch', label: 'Batch' },
+    { key: 'record_number', label: 'Rec #' },
+    { key: 'reason', label: 'Reason', render: v => '<code>' + esc(v) + '</code>' },
+    { key: 'raw_hash', label: 'Raw SHA-256', render: fmtShortHash },
+    { key: 'sanitized_payload', label: 'Sanitized Diagnostic', render: v => '<code>' + esc(JSON.stringify(v)).slice(0, 90) + '</code>' },
+    { key: 'resolution', label: 'Status', render: badge },
+    { key: 'id', label: 'Action', render: (id, r) => r.resolution === 'pending'
+      ? '<button class="secondary small" onclick="resolveQ(' + id + ',\'ignored\')">Ignore</button> <button class="small" onclick="resolveQ(' + id + ',\'fixed\')">Mark Fixed</button>'
+      : '—'
+    }
+  ], 'No quarantined records for this filter.');
+}
+
+window.resolveQ = async function(id, resolution) {
+  await api('/api/quarantine/' + id + '/resolve', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ resolution, actor: 'dashboard_operator' })
+  });
+  await loadQuarantine();
+};
+
+async function refreshAll() {
+  const source = $('source').value;
+  $('notice').textContent = source === 'demo'
+    ? 'Synthetic demo namespace — deterministic 10,000-event dataset for reproducible validation; not real developer profiles.'
+    : 'Public GitHub activity namespace (GH Archive) — activity volume is not a proxy for engineering skill or hiring suitability.';
+  try {
+    const [ov, hl, ql, ln, tr] = await Promise.all([
+      api('/api/overview?source=' + source),
+      api('/api/health?source=' + source),
+      api('/api/quality?source=' + source),
+      api('/api/lineage?source=' + source + '&limit=20'),
+      api('/api/trends?source=' + source)
+    ]);
+    if (source !== $('source').value) return;
+
+    const sla = ql.freshness_sla || {};
+    $('sla-pill').className = 'badge ' + (sla.sla_status || 'EMPTY');
+    $('sla-pill').textContent = 'Freshness: ' + (sla.sla_status || '—');
+
+    const rec = ql.reconciliation || {};
+    const dqVerdict = rec.fail_batches > 0 ? 'FAIL' : (rec.warn_batches > 0 ? 'WARN' : (rec.pass_batches > 0 ? 'PASS' : 'EMPTY'));
+    const kpis = [
+      { label: 'Events', val: fmtNum(ov.metrics.events), sub: fmtNum(ql.freshness.traced_events) + ' with run lineage' },
+      { label: 'Developers', val: fmtNum(ov.metrics.developers), sub: 'Distinct stable actor IDs' },
+      { label: 'Repositories', val: fmtNum(ov.metrics.repositories), sub: fmtNum(ov.metrics.event_types) + ' event types' },
+      { label: 'Batch Quality', val: badge(dqVerdict), sub: 'PASS ' + fmtNum(rec.pass_batches) + ' · WARN ' + fmtNum(rec.warn_batches) + ' · FAIL ' + fmtNum(rec.fail_batches), raw: true },
+      { label: 'Quarantined', val: fmtNum(ql.quarantine.summary.total_quarantined), sub: fmtNum(ql.quarantine.summary.pending) + ' pending triage' },
+      { label: 'Throughput', val: hl.summary.avg_events_per_second ? fmtNum(hl.summary.avg_events_per_second) + '/s' : '—', sub: fmtNum(hl.summary.successful) + ' / ' + fmtNum(hl.summary.batches) + ' runs succeeded' }
+    ];
+    $('kpi-strip').innerHTML = kpis.map(k =>
+      '<article class="card"><div class="kpi-label">' + esc(k.label) + '</div><div class="kpi-value">' + (k.raw ? k.val : esc(k.val)) + '</div><div class="kpi-sub">' + esc(k.sub) + '</div></article>'
+    ).join('');
+
+    // Tab 1: Overview & Trends
+    $('trend').innerHTML = renderTrendChart(ov.activity);
+    $('types').innerHTML = renderBars(ov.types, 'kind');
+    $('repos').innerHTML = renderBars(ov.repos, 'repo');
+    $('trends-method').textContent = tr.methodology || '';
+    $('ecosystems').innerHTML = renderBars(tr.ecosystems, 'ecosystem', 'events');
+
+    // Tab 2: Data Quality
+    $('contract-info').innerHTML = renderTable([ql.contract], [
+      { key: 'name', label: 'Contract Name', render: v => '<code>' + esc(v) + '</code>' },
+      { key: 'version', label: 'Version' },
+      { key: 'hash', label: 'Schema SHA-256', render: fmtShortHash }
+    ]);
+    $('freshness-info').innerHTML = renderTable([{
+      sla: sla.sla_status,
+      latest_event: ql.freshness.latest_event,
+      latest_traced: ql.freshness.latest_traced_event,
+      lag_hours: sla.lag_hours
+    }], [
+      { key: 'sla', label: 'SLA Status', render: badge },
+      { key: 'latest_event', label: 'Latest Event (UTC)', render: fmtTime },
+      { key: 'latest_traced', label: 'Latest Traced (UTC)', render: fmtTime },
+      { key: 'lag_hours', label: 'Lag (hours)', render: v => v === null ? '—' : esc(v) }
+    ]);
+    $('batch-quality-table').innerHTML = renderTable(ql.batches, [
+      { key: 'id', label: 'Run' },
+      { key: 'batch', label: 'Batch' },
+      { key: 'status', label: 'Run Status', render: badge },
+      { key: 'quality_status', label: 'DQ Verdict', render: badge },
+      { key: 'received', label: 'Received', render: fmtNum },
+      { key: 'inserted', label: 'Inserted (Actual)', render: (v, r) => fmtNum(v) + ' (' + fmtNum(r.actual_inserted) + ')' },
+      { key: 'rejected', label: 'Rejected (Actual)', render: (v, r) => fmtNum(v) + ' (' + fmtNum(r.actual_rejected) + ')' },
+      { key: 'duplicate_count', label: 'Duplicates (Actual)', render: (v, r) => fmtNum(v) + ' (' + fmtNum(r.actual_duplicates) + ')' }
+    ], 'No batch reconciliation records yet.');
+
+    // Tab 3: Lineage & Recovery
+    $('manifests-table').innerHTML = renderTable(ln.manifests, [
+      { key: 'run_id', label: 'Run' },
+      { key: 'batch', label: 'Batch' },
+      { key: 'ingestion_mode', label: 'Mode', render: v => '<code>' + esc(v || 'legacy') + '</code>' },
+      { key: 'pipeline_version', label: 'Pipeline' },
+      { key: 'contract_version', label: 'Contract' },
+      { key: 'input_sha256', label: 'Input SHA-256', render: fmtShortHash },
+      { key: 'replayed_from_run_id', label: 'Replayed From' },
+      { key: 'quality_status', label: 'DQ', render: badge }
+    ], 'No manifests recorded yet.');
+    $('checkpoints-table').innerHTML = renderTable(ln.checkpoints, [
+      { key: 'stream_key', label: 'Stream', render: v => '<code>' + esc(v) + '</code>' },
+      { key: 'last_batch', label: 'Last Batch' },
+      { key: 'last_run_id', label: 'Run' },
+      { key: 'records_committed', label: 'Committed', render: fmtNum },
+      { key: 'updated_at', label: 'Updated (UTC)', render: fmtTime }
+    ], 'No checkpoints recorded yet.');
+    $('audit-table').innerHTML = renderTable(ln.audit, [
+      { key: 'event_time', label: 'Time (UTC)', render: fmtTime },
+      { key: 'action', label: 'Action', render: v => '<code>' + esc(v) + '</code>' },
+      { key: 'batch', label: 'Batch' },
+      { key: 'run_id', label: 'Run' },
+      { key: 'actor', label: 'Actor' }
+    ], 'No audit entries yet.');
+
+    // Tab 4: Health & Prefect
+    $('health-summary').innerHTML = renderTable([hl.summary], [
+      { key: 'batches', label: 'Batches', render: fmtNum },
+      { key: 'successful', label: 'Success', render: fmtNum },
+      { key: 'failed', label: 'Failed', render: fmtNum },
+      { key: 'superseded', label: 'Superseded', render: fmtNum },
+      { key: 'processed', label: 'Processed', render: fmtNum },
+      { key: 'rejected', label: 'Rejected', render: fmtNum },
+      { key: 'duplicates', label: 'Duplicates', render: fmtNum },
+      { key: 'avg_events_per_second', label: 'Avg Ev/s', render: fmtNum }
+    ]);
+    $('performance-table').innerHTML = renderTable(hl.runs, [
+      { key: 'batch', label: 'Batch' },
+      { key: 'status', label: 'Status', render: badge },
+      { key: 'received', label: 'Received', render: fmtNum },
+      { key: 'duplicates', label: 'Duplicates', render: fmtNum },
+      { key: 'duration_seconds', label: 'Duration (s)', render: v => v === null ? '—' : Number(v).toFixed(3) },
+      { key: 'events_per_second', label: 'Events/s', render: v => v === null ? '—' : fmtNum(Math.round(v)) }
+    ], 'No runs recorded yet.');
+    $('rejects-bars').innerHTML = renderBars(hl.rejections, 'reason');
+    $('orchestration-table').innerHTML = renderTable(hl.orchestration, [
+      { key: 'id', label: 'ID' },
+      { key: 'flow_name', label: 'Prefect Flow', render: v => '<code>' + esc(v) + '</code>' },
+      { key: 'status', label: 'Status', render: badge },
+      { key: 'batches_attempted', label: 'Attempted', render: fmtNum },
+      { key: 'batches_succeeded', label: 'Succeeded', render: fmtNum },
+      { key: 'batches_failed', label: 'Failed', render: fmtNum },
+      { key: 'started_at', label: 'Started (UTC)', render: fmtTime }
+    ], 'No Prefect flow runs recorded yet. Run: python orchestration.py --flow demo');
+
+    await Promise.all([loadDevelopers(), loadQuarantine()]);
+  } catch (err) {
+    $('notice').textContent = 'Error loading dashboard telemetry: ' + err.message;
+  }
+}
+
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    $('tab-' + btn.dataset.tab).classList.add('active');
+  });
+});
+
+$('source').addEventListener('change', () => { devOffset = 0; refreshAll(); });
+$('refresh-btn').addEventListener('click', refreshAll);
+$('go').addEventListener('click', () => { devOffset = 0; loadDevelopers(); });
+$('search').addEventListener('keydown', e => { if (e.key === 'Enter') { devOffset = 0; loadDevelopers(); } });
+$('prev-page').addEventListener('click', () => { devOffset = Math.max(0, devOffset - DEV_LIMIT); loadDevelopers(); });
+$('next-page').addEventListener('click', () => { devOffset += DEV_LIMIT; loadDevelopers(); });
+$('quarantine-filter').addEventListener('change', loadQuarantine);
+
+const urlParams = new URLSearchParams(window.location.search);
+if (urlParams.get('source') && ['demo', 'github'].includes(urlParams.get('source'))) {
+  $('source').value = urlParams.get('source');
+}
+if (urlParams.get('tab')) {
+  const targetBtn = document.querySelector('.tab-btn[data-tab="' + urlParams.get('tab') + '"]');
+  if (targetBtn) targetBtn.click();
+}
+
+refreshAll();
+</script>
+</body>
+</html>

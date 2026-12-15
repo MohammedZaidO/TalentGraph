@@ -1,70 +1,128 @@
-# TalentGraph 2.1
+# TalentGraph 2.2
 
-Developer activity intelligence and data engineering | Python · PostgreSQL · FastAPI · Docker
+Industrial-grade developer activity intelligence and data engineering platform | **Python 3.12 · PostgreSQL 16 · FastAPI · Prefect 3 · Docker**
 
-**Development preview — integration verification pending.** Designed to explore public software development activity, not to score hiring suitability.
+Designed to explore public software development activity and demonstrate production data engineering practices — **not** to score hiring suitability.
 
 ![Architecture](docs/architecture.svg)
 
-## Features
+---
 
-- Deterministic synthetic generator (10,000 events configured).
-- Hourly GH Archive ingestion with transactional rollback, batch checkpoints and conflict-safe event IDs.
-- Separate synthetic and public data namespaces.
-- Developer aggregation by stable actor ID, indexed event storage and run history.
-- Responsive dashboard with activity trends, event distribution, repository activity, quality metrics and username search.
-- OpenAPI documentation and container-based integration checks.
+## What's New in TalentGraph 2.2
 
-## Quick start
+1. **Schema Contracts & Quarantine (`contracts.py`, `schema_contracts`, `quarantine_records`)**
+   - Versioned, SHA-256-fingerprinted event contract (`talentgraph.activity_event@2.2`) enforcing field types, lengths, `owner/repo` format, int64 actor bounds, and timezone-aware timestamp bounds.
+   - Rejected records are routed to `quarantine_records` with SHA-256 raw digest and bounded sanitized metadata (no unbounded raw payloads stored) plus triage/resolution APIs.
+2. **End-to-End Batch Lineage & Auditability (`ingestion_manifests`, `audit_log`, `batch_lineage`)**
+   - Immutable per-run manifests capturing pipeline version, contract hash, source URI, streaming `input_sha256`, ingestion mode, and `replayed_from_run_id`.
+   - Append-only `audit_log` tracking ingestion lifecycle, replay/supersede actions, checkpoint resets, quarantine resolutions, and Prefect flow completions.
+3. **Controlled Failure Recovery, Checkpointing & Safe Replay (`recovery.py`, `ingestion_checkpoints`)**
+   - Transaction-scoped advisory locks (`pg_advisory_xact_lock`) and partial unique index (`runs_batch_success`).
+   - Atomic rollback on mid-stream failures (zero partial writes).
+   - Controlled `replay_batch()` to recover failed runs or supersede successful runs cleanly while preserving full lineage and idempotency.
+4. **High-Throughput PostgreSQL `COPY` + Incremental Ingestion (`pipeline.py`, `reliability.py`)**
+   - Chunked `COPY ... FROM STDIN` into `ON COMMIT DROP` staging tables followed by set-based CTE deduplication and anti-join duplicate accounting (**2.16x–2.21x faster** than 2.1 row-by-row inserts with 100% identical `batch_quality` reconciliation).
+   - Checkpoint-driven incremental UTC hour discovery (`--incremental`, `--since`/`--until`).
+   - Rate-limit-aware HTTP client honoring `Retry-After` and `X-RateLimit-Reset` headers, optional jitter, and a thread-safe `TokenBucketRateLimiter`.
+   - True wall-clock run duration tracking using PostgreSQL `clock_timestamp()` instead of transaction-frozen `now()`.
+5. **Prefect 3 Orchestration & Observability (`orchestration.py`, `/metrics`, `dashboard.html`)**
+   - Prefect flows for demo ingestion, incremental GH Archive ingestion, controlled batch replay, and freshness/DQ health audits, persisted to `orchestration_runs`.
+   - Multi-tab analytics & operational dashboard (Overview & Trends, Data Quality & Quarantine, Lineage & Recovery, Pipeline Health & Prefect) and Prometheus `/metrics` endpoint.
 
-```sh
-git clone https://github.com/MohammedZaidO/TalentGraph.git
-cd TalentGraph
-docker compose up --build
-```
+![Batch Lineage and Recovery Flow](docs/lineage_recovery_flow.svg)
 
-Dashboard: http://localhost:8000  
-API: http://localhost:8000/docs
+---
 
-Load an archived UTC hour (network access required):
-
-```sh
-docker compose exec app python pipeline.py --hour 2026-01-01-0
-```
-
-Select Public GitHub activity in the dashboard. Repeating a successful batch skips ingestion; the composite event key also prevents duplicate IDs across batches.
-
-## Data model
-
-| Object | Purpose |
-|---|---|
-| events | Source-separated activity records |
-| developers | Aggregated actor activity view |
-| runs | Batch status, counts and errors |
-
-## Reliability and observability (2.1)
-
-- Bounded HTTP retries for connection failures, timeouts and transient HTTP statuses (429, 500, 502, 503, 504), with 1/2/4-second backoff.
-- Strict record validation and rejection diagnostics (record ordinal and reason; raw payloads are deliberately not retained).
-- Transactional batch rollback and duplicate-safe event storage.
-- Pipeline control centre and GET /api/health: batch outcomes, rejected records, duplicates, duration and throughput from PostgreSQL.
-- Failed batches do not retain partial event or rejection writes. Stream interruptions roll back the batch; rerun the hour to recover. Retries cover request establishment, not mid-stream failures.
-- Existing databases migrate additively on startup.
-
-Run reliability tests inside the container:
+## Quick Start
 
 ```sh
-docker compose exec app python -m unittest discover -s tests -p test_reliability.py
+docker compose up -d --build
 ```
 
-CI also exercises rollback and rejection logging on a fresh test database. Integration results for this release are pending verification.
+- **Dashboard:** http://127.0.0.1:8000
+- **OpenAPI Docs:** http://127.0.0.1:8000/docs
+- **Prometheus Metrics:** http://127.0.0.1:8000/metrics
 
-## Verification
+### Ingestion & Orchestration CLI
 
-GitHub Actions checks startup, demo event count and repeated ingestion. Actual results should be recorded after the workflow completes. Dashboard screenshots will be added after a successful local run.
+```sh
+# Load a single public GH Archive UTC hour (requires internet access)
+docker compose exec -T app python pipeline.py --hour 2026-01-01-0
 
-## Limitations and roadmap
+# Load a range of UTC hours
+docker compose exec -T app python pipeline.py --since 2026-01-01-0 --until 2026-01-01-2
 
-The current implementation uses synchronous ingestion and PostgreSQL, not a distributed processing engine. GitHub REST enrichment, Prefect scheduling, fuzzy organization matching, Power BI and language analytics are future extensions. Public GitHub activity is incomplete, and activity volume is not a proxy for skill. No sensitive attributes or hiring scores are inferred. Local development credentials are not suitable for production. Do not expose the demo service publicly without authentication and appropriate security controls.
+# Checkpoint-driven incremental ingestion
+docker compose exec -T app python pipeline.py --incremental --max-hours 4
 
-Data source: [GH Archive](https://www.gharchive.org/). Synthetic records are explicitly labeled in the interface.
+# Generate Markdown Data Quality report
+docker compose exec -T app python pipeline.py --dq-report github
+
+# Run Prefect 3 orchestration flows
+docker compose exec -T app python orchestration.py --flow demo
+docker compose exec -T app python orchestration.py --flow health
+docker compose --profile orchestration run --rm orchestrator
+```
+
+---
+
+## API Reference
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/` | `GET` | Multi-tab analytics & pipeline observability dashboard (`?source=demo\|github&tab=overview\|quality\|lineage\|health`) |
+| `/api/overview` | `GET` | KPIs, daily activity trend, event types, top repos, run history |
+| `/api/trends` | `GET` | Repository ecosystem heuristics, daily event breakdown, top contributors |
+| `/api/developers` | `GET` | Paginated, searchable developer directory (`q`, `limit`, `offset`) |
+| `/api/quality` | `GET` | Active schema contract, freshness SLA, `batch_quality` reconciliation, quarantine summary |
+| `/api/quarantine` | `GET` | Inspect quarantined records with resolution filter (`all`, `pending`, `ignored`, `fixed`, `replayed`) |
+| `/api/quarantine/{id}/resolve` | `POST` | Resolve a quarantined record with audit trail |
+| `/api/lineage` & `/api/lineage/{run_id}` | `GET` | Ingestion manifests, checkpoints, replay ancestry, and audit log |
+| `/api/replay` | `POST` | Controlled batch replay with explicit `supersede_existing` guard |
+| `/api/health` | `GET` | Run performance telemetry, rejection breakdown, freshness SLA, checkpoints, Prefect runs |
+| `/metrics` | `GET` | Prometheus text exposition format metrics |
+
+---
+
+## Verification & Test Results (Local Docker Stack)
+
+Executed inside `docker compose` against PostgreSQL 16.16 and Python 3.12.16:
+
+```sh
+docker compose exec -T app python -m unittest discover -s tests -p test_reliability.py  # 3/3 passed
+docker compose exec -T app python -m tests.integration                                  # reliability + lineage passed
+docker compose exec -T app pytest -v tests/                                             # 22/22 passed
+```
+
+### Benchmark Summary (Measured — see `benchmarks/RESULTS.md`)
+
+| Benchmark | Workload | Duration (s) | Throughput | Peak Python Heap | DQ Verdict |
+|---|---|---:|---:|---:|---|
+| Synthetic 10k (2.1 row-by-row) | 10,000 clean events | 1.851 | 5,403.5 ev/s | — | `PASS` |
+| Synthetic 10k (2.2 bulk COPY) | 10,000 clean events | 0.838 | 11,931.8 ev/s (**2.21x**) | — | `PASS` |
+| Synthetic 50k (2.1 row-by-row) | 50,000 clean events | 9.211 | 5,428.4 ev/s | — | `PASS` |
+| Synthetic 50k (2.2 bulk COPY) | 50,000 clean events | 4.265 | 11,724.4 ev/s (**2.16x**) | 3.86 MB | `PASS` |
+| Synthetic 100k (2.2 bulk COPY) | 100,000 clean events | 8.911 | 11,222.0 ev/s | — | `PASS` |
+| Synthetic 50k dirty (15% dup, 5% malformed) | 50,000 mixed events | 4.263 | 11,728.7 ev/s | 3.88 MB | `WARN` |
+| Public GH Archive (`2026-01-01-0.json.gz`) | 137,019 real events (HTTP + gunzip + COPY) | 15.533 | 8,821.4 ev/s | 5.37 MB | `WARN` (2 quarantined, 1 dup) |
+
+---
+
+## Documentation
+
+- [Data Quality, Schema Contracts & Quarantine](docs/data_quality.md)
+- [Reproducible Performance Benchmarks](benchmarks/RESULTS.md)
+- [Technical Interview Study Guide](docs/INTERVIEW_STUDY_GUIDE.md)
+- [Proposed Release Plan](docs/RELEASE_PLAN.md)
+
+---
+
+## Limitations & Ethical Boundaries
+
+- **Single-node PostgreSQL architecture:** Optimized for local/medium-scale workloads (tens of millions of events); very large multi-terabyte workloads would require partitioned storage or a columnar OLAP engine (see `docs/INTERVIEW_STUDY_GUIDE.md` §8).
+- **Heuristic ecosystem trends:** Technology/ecosystem groupings in `technology_trends` are derived from deterministic repository-name regex rules rather than GitHub REST language API metadata; synthetic demo repositories are explicitly labelled `Synthetic Repo Pool`.
+- **Mid-stream HTTP interruption:** Retries cover HTTP request establishment and transient status codes (`429`, `5xx`), not mid-stream gzip drops; a mid-stream failure rolls back atomically and is recovered via `replay_batch` or re-running the hour.
+- **No production auth / demo credentials:** `compose.yaml` uses local development credentials (`talent` / `localdemo`) bound to `127.0.0.1:8000`. Do not expose publicly without TLS, authentication, and secrets management.
+- **Not a hiring score:** Public GitHub activity is incomplete and volume is never a proxy for engineering skill.
+
+Data source: [GH Archive](https://www.gharchive.org/). Synthetic records are explicitly isolated and labelled.
