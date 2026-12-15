@@ -154,3 +154,41 @@ def test_freshness_sla_thresholds():
     assert evaluate_freshness("github", now - timedelta(hours=96), now=now)["sla_status"] == "STALE"
     assert evaluate_freshness("demo", now - timedelta(hours=500), now=now)["sla_status"] == "SYNTHETIC_FIXED"
     assert evaluate_freshness("github", None, now=now)["sla_status"] == "EMPTY"
+
+
+def test_concurrent_ingestion_advisory_lock_safety():
+    import threading
+    from pipeline import synthetic_stream
+
+    init()
+    src = f"conc_{uuid.uuid4().hex[:8]}"
+    barrier = threading.Barrier(4)
+    results = []
+    errors = []
+
+    def worker():
+        try:
+            barrier.wait(timeout=10)
+            results.append(ingest(src, "race_batch", synthetic_stream(200, seed=77)))
+        except Exception as exc:
+            errors.append(repr(exc))
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert not errors, f"Concurrency errors: {errors}"
+    assert sorted(r["status"] for r in results) == [
+        "already_loaded",
+        "already_loaded",
+        "already_loaded",
+        "success",
+    ]
+    with connect() as c:
+        bq = c.execute(
+            "SELECT quality_status, received, inserted, actual_inserted FROM batch_quality WHERE source=%s",
+            (src,),
+        ).fetchone()
+    assert bq == ("PASS", 200, 200, 200)

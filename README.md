@@ -8,28 +8,72 @@ Designed to explore public software development activity and demonstrate product
 
 ---
 
-## What's New in TalentGraph 2.2
+## Technical Case Study
 
-1. **Schema Contracts & Quarantine (`contracts.py`, `schema_contracts`, `quarantine_records`)**
-   - Versioned, SHA-256-fingerprinted event contract (`talentgraph.activity_event@2.2`) enforcing field types, lengths, `owner/repo` format, int64 actor bounds, and timezone-aware timestamp bounds.
-   - Rejected records are routed to `quarantine_records` with SHA-256 raw digest and bounded sanitized metadata (no unbounded raw payloads stored) plus triage/resolution APIs.
-2. **End-to-End Batch Lineage & Auditability (`ingestion_manifests`, `audit_log`, `batch_lineage`)**
-   - Immutable per-run manifests capturing pipeline version, contract hash, source URI, streaming `input_sha256`, ingestion mode, and `replayed_from_run_id`.
-   - Append-only `audit_log` tracking ingestion lifecycle, replay/supersede actions, checkpoint resets, quarantine resolutions, and Prefect flow completions.
-3. **Controlled Failure Recovery, Checkpointing & Safe Replay (`recovery.py`, `ingestion_checkpoints`)**
-   - Transaction-scoped advisory locks (`pg_advisory_xact_lock`) and partial unique index (`runs_batch_success`).
-   - Atomic rollback on mid-stream failures (zero partial writes).
-   - Controlled `replay_batch()` to recover failed runs or supersede successful runs cleanly while preserving full lineage and idempotency.
-4. **High-Throughput PostgreSQL `COPY` + Incremental Ingestion (`pipeline.py`, `reliability.py`)**
-   - Chunked `COPY ... FROM STDIN` into `ON COMMIT DROP` staging tables followed by set-based CTE deduplication and anti-join duplicate accounting (**2.16x–2.21x faster** than 2.1 row-by-row inserts with 100% identical `batch_quality` reconciliation).
-   - Checkpoint-driven incremental UTC hour discovery (`--incremental`, `--since`/`--until`).
-   - Rate-limit-aware HTTP client honoring `Retry-After` and `X-RateLimit-Reset` headers, optional jitter, and a thread-safe `TokenBucketRateLimiter`.
-   - True wall-clock run duration tracking using PostgreSQL `clock_timestamp()` instead of transaction-frozen `now()`.
-5. **Prefect 3 Orchestration & Observability (`orchestration.py`, `/metrics`, `dashboard.html`)**
-   - Prefect flows for demo ingestion, incremental GH Archive ingestion, controlled batch replay, and freshness/DQ health audits, persisted to `orchestration_runs`.
-   - Multi-tab analytics & operational dashboard (Overview & Trends, Data Quality & Quarantine, Lineage & Recovery, Pipeline Health & Prefect) and Prometheus `/metrics` endpoint.
+### Business Problem
+Public software activity feeds (such as GH Archive hourly `.json.gz` dumps containing 130,000+ events/hour) are noisy, schema-drifting, and prone to duplicates and transient network failures. Naive row-by-row ingestion pipelines suffer from slow write throughput, silent counter drift, partial writes on mid-stream crashes, and no safe mechanism to audit or replay batches.
+
+### Architecture & Key Engineering Decisions
+- **PostgreSQL 16 as ACID Warehouse & Concurrency Coordinator:** Enforces idempotency via composite primary keys `(source, id)`, transaction-scoped advisory locks (`pg_advisory_xact_lock(hashtext(source || ':' || batch))`), and a partial unique index (`runs_batch_success`).
+- **Chunked `COPY` + Staging CTE Anti-Join (`pipeline.py`):** Streams records in 10,000-row chunks into `ON COMMIT DROP` staging tables (`_stg_events`, `_stg_rejected`), then executes a single set-based `row_number() OVER (PARTITION BY id)` + `INSERT ... ON CONFLICT DO NOTHING` + `LEFT JOIN` anti-join to capture both intra-batch and cross-batch duplicates atomically.
+- **Versioned Schema Contracts & Sanitized Quarantine (`contracts.py`):** Every record is validated against a SHA-256-fingerprinted contract (`talentgraph.activity_event@2.2`). Rejected records are quarantined with a SHA-256 raw digest and bounded sanitized JSONB metadata (no unbounded raw payloads stored).
+- **Independent Reconciliation & End-to-End Lineage (`schema.sql`, `recovery.py`):** `batch_quality` reconciles recorded run counters against physical table rows (`events`, `rejected_records`, `duplicate_records`), while `ingestion_manifests`, `ingestion_checkpoints`, and `audit_log` provide immutable provenance and controlled replay/supersede recovery.
+- **True Wall-Clock Telemetry & Observability (`orchestration.py`, `app.py`):** Uses PostgreSQL `clock_timestamp()` (avoiding transaction-frozen `now()`), Prefect 3 flows persisted to `orchestration_runs`, Prometheus `/metrics`, and a 4-tab responsive dashboard.
+
+### Measurable Results (Single Docker Host — 8 vCPU Intel Xeon, 31.3 GB RAM, PG 16.16)
+- **2.17x–2.18x ingestion speedup** over TalentGraph 2.1 row-by-row inserts (50,000 clean events: `9.996s → 4.608s`, `10,851 ev/s`) with 100% identical `batch_quality` reconciliation.
+- **Real public GH Archive (`2026-01-01-0.json.gz`):** 137,019 events streamed, validated, deduplicated, and committed in **16.664s** (`8,222.6 ev/s`), automatically quarantining 2 malformed records and accounting for 1 duplicate (`WARN`).
+- **Bounded memory profile:** Peak Python heap (`tracemalloc`) stays at **3.72–5.37 MB**; total Python worker process RSS (`VmRSS`) stays at **57.0–65.8 MB** (PostgreSQL runs in a separate container).
+- **Zero-downtime 2.1 → 2.2 migration:** Verified additive migration against an existing 2.1 database preserving all legacy rows and views.
+
+### Limitations
+- Single-node PostgreSQL storage (not horizontally partitioned for multi-terabyte scale).
+- Technology ecosystem groupings use deterministic repo-name regex heuristics, not GitHub REST language metadata.
+- HTTP retries cover request establishment and `429`/`5xx`, not mid-stream gzip drops (which roll back atomically and recover via `replay_batch`).
+- Local development credentials (`talent` / `localdemo`) and unauthenticated dashboard bound to `127.0.0.1:8000` (not hardened for public internet deployment).
+
+---
+
+## Batch Lineage & Failure Recovery Flow
 
 ![Batch Lineage and Recovery Flow](docs/lineage_recovery_flow.svg)
+
+---
+
+## Dashboard Screenshots (Live Backend Data)
+
+### 1. Intelligence Overview & Technology Trends (`demo` namespace — `PASS` / `SYNTHETIC_FIXED`)
+![Overview Dashboard](docs/screenshots/01_overview_demo.png)
+
+### 2. Data Quality, Freshness SLA & Quarantine Triage (`github` GH Archive — `WARN` / `STALE`)
+![Data Quality & Quarantine](docs/screenshots/02_quality_quarantine_github.png)
+
+### 3. Batch Lineage, Manifests, Checkpoints & Audit Log (`github` namespace)
+![Lineage & Recovery](docs/screenshots/03_lineage_github.png)
+
+### 4. Pipeline Health, Throughput Telemetry & Prefect Orchestration (`github` namespace)
+![Pipeline Health & Prefect](docs/screenshots/04_health_prefect_github.png)
+
+### 5. Responsive Mobile Viewport (`390×844`)
+<img src="docs/screenshots/05_mobile_overview.png" alt="Mobile Dashboard" width="320"/>
+
+---
+
+## Reproducible Benchmarks
+
+![Measured Benchmark Chart](docs/benchmarks_chart.svg)
+
+Full hardware details, methodology, Python heap (`tracemalloc`) vs total process RSS (`VmRSS`) definitions, and limitations are documented in [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md).
+
+| Benchmark | Workload | Duration (s) | Throughput | Python Heap | Process RSS | DQ Verdict |
+|---|---|---:|---:|---:|---:|---|
+| Synthetic 10k (2.1 row-by-row) | 10,000 clean events | 1.883 | 5,309.7 ev/s | — | — | `PASS` |
+| Synthetic 10k (2.2 bulk COPY) | 10,000 clean events | 0.865 | 11,567.9 ev/s (**2.18x**) | 3.72 MB | 57.04 MB | `PASS` |
+| Synthetic 50k (2.1 row-by-row) | 50,000 clean events | 9.996 | 5,002.0 ev/s | — | — | `PASS` |
+| Synthetic 50k (2.2 bulk COPY) | 50,000 clean events | 4.608 | 10,851.2 ev/s (**2.17x**) | 3.88 MB | 62.98 MB | `PASS` |
+| Synthetic 100k (2.2 bulk COPY) | 100,000 clean events | 9.082 | 11,010.4 ev/s | 3.87 MB | 63.05 MB | `PASS` |
+| Synthetic 50k dirty (15% dup, 5% bad) | 50,000 mixed events | 4.803 | 10,409.0 ev/s | 3.88 MB | 63.35 MB | `WARN` |
+| Public GH Archive (`2026-01-01-0`) | 137,019 real events | 16.664 | 8,222.6 ev/s | 5.37 MB | 65.78 MB | `WARN` |
 
 ---
 
@@ -43,14 +87,11 @@ docker compose up -d --build
 - **OpenAPI Docs:** http://127.0.0.1:8000/docs
 - **Prometheus Metrics:** http://127.0.0.1:8000/metrics
 
-### Ingestion & Orchestration CLI
+### Ingestion, Orchestration & Verification Commands
 
 ```sh
 # Load a single public GH Archive UTC hour (requires internet access)
 docker compose exec -T app python pipeline.py --hour 2026-01-01-0
-
-# Load a range of UTC hours
-docker compose exec -T app python pipeline.py --since 2026-01-01-0 --until 2026-01-01-2
 
 # Checkpoint-driven incremental ingestion
 docker compose exec -T app python pipeline.py --incremental --max-hours 4
@@ -62,6 +103,14 @@ docker compose exec -T app python pipeline.py --dq-report github
 docker compose exec -T app python orchestration.py --flow demo
 docker compose exec -T app python orchestration.py --flow health
 docker compose --profile orchestration run --rm orchestrator
+
+# Run full test suite
+docker compose exec -T app python -m unittest discover -s tests -p test_reliability.py
+docker compose exec -T app python -m tests.integration
+docker compose exec -T app pytest -v tests/
+
+# Reproduce benchmarks
+docker compose exec -T app python benchmarks/run_benchmarks.py --fresh-public
 ```
 
 ---
@@ -84,45 +133,11 @@ docker compose --profile orchestration run --rm orchestrator
 
 ---
 
-## Verification & Test Results (Local Docker Stack)
-
-Executed inside `docker compose` against PostgreSQL 16.16 and Python 3.12.16:
-
-```sh
-docker compose exec -T app python -m unittest discover -s tests -p test_reliability.py  # 3/3 passed
-docker compose exec -T app python -m tests.integration                                  # reliability + lineage passed
-docker compose exec -T app pytest -v tests/                                             # 22/22 passed
-```
-
-### Benchmark Summary (Measured — see `benchmarks/RESULTS.md`)
-
-| Benchmark | Workload | Duration (s) | Throughput | Peak Python Heap | DQ Verdict |
-|---|---|---:|---:|---:|---|
-| Synthetic 10k (2.1 row-by-row) | 10,000 clean events | 1.851 | 5,403.5 ev/s | — | `PASS` |
-| Synthetic 10k (2.2 bulk COPY) | 10,000 clean events | 0.838 | 11,931.8 ev/s (**2.21x**) | — | `PASS` |
-| Synthetic 50k (2.1 row-by-row) | 50,000 clean events | 9.211 | 5,428.4 ev/s | — | `PASS` |
-| Synthetic 50k (2.2 bulk COPY) | 50,000 clean events | 4.265 | 11,724.4 ev/s (**2.16x**) | 3.86 MB | `PASS` |
-| Synthetic 100k (2.2 bulk COPY) | 100,000 clean events | 8.911 | 11,222.0 ev/s | — | `PASS` |
-| Synthetic 50k dirty (15% dup, 5% malformed) | 50,000 mixed events | 4.263 | 11,728.7 ev/s | 3.88 MB | `WARN` |
-| Public GH Archive (`2026-01-01-0.json.gz`) | 137,019 real events (HTTP + gunzip + COPY) | 15.533 | 8,821.4 ev/s | 5.37 MB | `WARN` (2 quarantined, 1 dup) |
-
----
-
 ## Documentation
 
 - [Data Quality, Schema Contracts & Quarantine](docs/data_quality.md)
 - [Reproducible Performance Benchmarks](benchmarks/RESULTS.md)
-- [Technical Interview Study Guide](docs/INTERVIEW_STUDY_GUIDE.md)
+- [Technical Interview Study Guide (with Practical Q&A)](docs/INTERVIEW_STUDY_GUIDE.md)
 - [Proposed Release Plan](docs/RELEASE_PLAN.md)
 
----
-
-## Limitations & Ethical Boundaries
-
-- **Single-node PostgreSQL architecture:** Optimized for local/medium-scale workloads (tens of millions of events); very large multi-terabyte workloads would require partitioned storage or a columnar OLAP engine (see `docs/INTERVIEW_STUDY_GUIDE.md` §8).
-- **Heuristic ecosystem trends:** Technology/ecosystem groupings in `technology_trends` are derived from deterministic repository-name regex rules rather than GitHub REST language API metadata; synthetic demo repositories are explicitly labelled `Synthetic Repo Pool`.
-- **Mid-stream HTTP interruption:** Retries cover HTTP request establishment and transient status codes (`429`, `5xx`), not mid-stream gzip drops; a mid-stream failure rolls back atomically and is recovered via `replay_batch` or re-running the hour.
-- **No production auth / demo credentials:** `compose.yaml` uses local development credentials (`talent` / `localdemo`) bound to `127.0.0.1:8000`. Do not expose publicly without TLS, authentication, and secrets management.
-- **Not a hiring score:** Public GitHub activity is incomplete and volume is never a proxy for engineering skill.
-
-Data source: [GH Archive](https://www.gharchive.org/). Synthetic records are explicitly isolated and labelled.
+Data source: [GH Archive](https://www.gharchive.org/). Synthetic records are explicitly isolated and labelled. Public activity volume is never a proxy for engineering skill.

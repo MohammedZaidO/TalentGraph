@@ -119,3 +119,41 @@ SELECT (SELECT count(*) FROM inserted_rows), (SELECT count(*) FROM dup_rows);
 | Deduplication | Composite PK `(source, id)` | Bloom filters + Iceberg `MERGE INTO` partitioned by event day |
 | Technology Signals | Deterministic repo-name regex heuristics | GitHub REST/GraphQL language metadata enrichment (rate-limited with cached repo dimension table) |
 | Security | Local Docker demo credentials | TLS, OIDC/OAuth2 dashboard auth, secrets manager (Vault/AWS SM), read-only DB role for API |
+
+---
+
+## 9. Practical Interview Questions & Reference Answers
+
+### PostgreSQL & SQL
+
+**Q1. Why does `batch_quality` use `CROSS JOIN LATERAL` instead of joining `events`, `rejected_records`, and `duplicate_records` directly to `runs`?**
+> Direct multi-table joins across three 1-to-N child tables cause a Cartesian fan-out (`|events| × |rejected| × |duplicates|`), inflating `count(*)` and exploding memory. `LATERAL` subqueries aggregate each child table independently per `runs.id` using their `run_id` indexes.
+
+**Q2. Write the SQL pattern used in TalentGraph 2.2 to atomically insert unique rows AND record both intra-batch and cross-batch duplicates from a staging table.**
+> Assign `row_number() OVER (PARTITION BY id ORDER BY record_number) AS rn` in a `ranked` CTE, insert `WHERE rn = 1` with `ON CONFLICT (source, id) DO NOTHING RETURNING id` in `inserted_rows`, then anti-join `ranked r LEFT JOIN inserted_rows ins ON ins.id = r.id AND r.rn = 1 WHERE ins.id IS NULL` to insert every duplicate into `duplicate_records`.
+
+**Q3. Why did `runs.ended - runs.started` evaluate to `0.000` seconds before our fix, and how did `clock_timestamp()` solve it?**
+> PostgreSQL's `now()` (and `CURRENT_TIMESTAMP`) returns the timestamp at the start of the current transaction and stays constant until `COMMIT`. Because `ingest()` wraps the run inside a single transaction, `started` and `ended` were identical. `clock_timestamp()` returns the live OS wall clock inside the transaction.
+
+**Q4. How do `pg_advisory_xact_lock` and the partial unique index `runs_batch_success` complement each other?**
+> `pg_advisory_xact_lock(hashtext(source || ':' || batch))` serializes concurrent workers for the same batch without locking unrelated batches and auto-releases on commit/rollback. The partial unique index `WHERE status='success'` acts as a database-enforced invariant even if a caller bypasses the application lock — while allowing historical `'failed'` and `'superseded'` runs for the same batch to coexist.
+
+### Python & Pipeline Engineering
+
+**Q5. Why does `contracts.py` check `type(actor) is int` instead of `isinstance(actor, int)`?**
+> In Python, `bool` is a subclass of `int` (`isinstance(True, int) == True`). Checking `type(actor) is int` ensures malformed JSON booleans (`actor.id: true`) are rejected and quarantined instead of silently coerced to `actor_id = 1`.
+
+**Q6. What is the difference between `tracemalloc` peak memory and OS Process RSS (`VmRSS`), and why did we report both?**
+> `tracemalloc` measures only Python heap allocations during the traced block (~3.7–5.4 MB here, proving streaming chunk sizes stay flat). `VmRSS` / `ru_maxrss` (~57–66 MB) measures total resident physical memory of the Python worker process including the interpreter, `psycopg`/`libpq` C extensions, and `zlib` buffers — and excludes the separate PostgreSQL server container.
+
+**Q7. How does `retry_get` avoid thundering herds and respect API rate limits?**
+> It retries only transient transport errors and HTTP `429`/`5xx` (failing fast on `404`/`400`), parses both RFC 7231 `Retry-After` (seconds or HTTP-date) and GitHub `X-RateLimit-Reset` headers, caps waits at `max_backoff=60s`, adds optional randomized jitter, and integrates a thread-safe `TokenBucketRateLimiter`.
+
+### System Design
+
+**Q8. How would you scale TalentGraph from 137k events/hour to 100M events/day without breaking lineage or idempotency?**
+> Partition `events` by day (`PARTITION BY RANGE (occurred)`) or land bronze/silver Parquet in Iceberg on object storage; replace single-process ingestion with distributed Prefect workers partitioned by UTC hour; keep the exact same `(source, id)` idempotency key and `ingestion_manifests` contract ledger; and serve analytical aggregations from materialized views or a columnar OLAP engine (ClickHouse/DuckDB).
+
+**Q9. Why do we avoid storing raw rejected JSON payloads in `quarantine_records`?**
+> Raw payloads can be arbitrarily large (risking storage bloat/DoS) or contain unexpected sensitive fields. Storing `raw_hash` (SHA-256) plus bounded, type-annotated `sanitized_payload` (truncated to 64 chars per field) gives operators enough diagnostic context to fix upstream issues safely.
+

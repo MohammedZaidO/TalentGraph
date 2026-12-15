@@ -1,10 +1,13 @@
 {
   "environment": {
-    "timestamp_utc": "2026-12-15T20:08:56.224499+00:00",
+    "timestamp_utc": "2026-12-15T21:28:55.981042+00:00",
     "python_version": "3.12.16",
     "postgres_version": "16.16 (Debian 16.16-1.pgdg13+1)",
+    "cpu_model": "Intel(R) Xeon(R) Processor",
     "cpu_count": 8,
-    "platform": "Linux-6.8.0-1060-aws-x86_64-with-glibc2.41"
+    "total_ram_gb": 31.34,
+    "platform": "Linux-6.8.0-1060-aws-x86_64-with-glibc2.41",
+    "containerized": true
   },
   "synthetic_row_vs_copy": [
     {
@@ -16,9 +19,12 @@
         "inserted": 10000,
         "rejected": 0,
         "duplicates": 0,
-        "duration_seconds": 1.8507,
-        "events_per_second": 5403.5,
-        "peak_python_mb": 0.14,
+        "duration_seconds": 1.8833,
+        "events_per_second": 5309.7,
+        "peak_python_heap_mb": 0.14,
+        "process_rss_before_mb": 48.81,
+        "process_rss_after_mb": 49.2,
+        "process_max_rss_mb": 48.88,
         "quality_status": "PASS"
       },
       "bulk_copy": {
@@ -27,12 +33,15 @@
         "inserted": 10000,
         "rejected": 0,
         "duplicates": 0,
-        "duration_seconds": 0.8381,
-        "events_per_second": 11931.8,
-        "peak_python_mb": 3.7,
+        "duration_seconds": 0.8645,
+        "events_per_second": 11567.9,
+        "peak_python_heap_mb": 3.72,
+        "process_rss_before_mb": 49.2,
+        "process_rss_after_mb": 57.04,
+        "process_max_rss_mb": 60.59,
         "quality_status": "PASS"
       },
-      "speedup_x": 2.21
+      "speedup_x": 2.18
     },
     {
       "dataset": "Synthetic (50,000 clean events)",
@@ -43,9 +52,12 @@
         "inserted": 50000,
         "rejected": 0,
         "duplicates": 0,
-        "duration_seconds": 9.2109,
-        "events_per_second": 5428.4,
-        "peak_python_mb": 0.14,
+        "duration_seconds": 9.996,
+        "events_per_second": 5002.0,
+        "peak_python_heap_mb": 0.14,
+        "process_rss_before_mb": 57.04,
+        "process_rss_after_mb": 57.05,
+        "process_max_rss_mb": 60.59,
         "quality_status": "PASS"
       },
       "bulk_copy": {
@@ -54,12 +66,15 @@
         "inserted": 50000,
         "rejected": 0,
         "duplicates": 0,
-        "duration_seconds": 4.2646,
-        "events_per_second": 11724.4,
-        "peak_python_mb": 3.89,
+        "duration_seconds": 4.6078,
+        "events_per_second": 10851.2,
+        "peak_python_heap_mb": 3.88,
+        "process_rss_before_mb": 57.05,
+        "process_rss_after_mb": 62.98,
+        "process_max_rss_mb": 63.02,
         "quality_status": "PASS"
       },
-      "speedup_x": 2.16
+      "speedup_x": 2.17
     }
   ],
   "synthetic_100k_bulk_copy": {
@@ -68,9 +83,12 @@
     "inserted": 100000,
     "rejected": 0,
     "duplicates": 0,
-    "duration_seconds": 8.9111,
-    "events_per_second": 11222.0,
-    "peak_python_mb": 3.87,
+    "duration_seconds": 9.0824,
+    "events_per_second": 11010.4,
+    "peak_python_heap_mb": 3.87,
+    "process_rss_before_mb": 62.98,
+    "process_rss_after_mb": 63.05,
+    "process_max_rss_mb": 63.02,
     "quality_status": "PASS"
   },
   "synthetic_dq_overhead": [
@@ -81,9 +99,12 @@
       "inserted": 50000,
       "rejected": 0,
       "duplicates": 0,
-      "duration_seconds": 5.1188,
-      "events_per_second": 9767.8,
-      "peak_python_mb": 3.86,
+      "duration_seconds": 4.3624,
+      "events_per_second": 11461.5,
+      "peak_python_heap_mb": 3.86,
+      "process_rss_before_mb": 63.05,
+      "process_rss_after_mb": 63.08,
+      "process_max_rss_mb": 63.02,
       "quality_status": "PASS"
     },
     {
@@ -93,9 +114,12 @@
       "inserted": 40124,
       "rejected": 2432,
       "duplicates": 7444,
-      "duration_seconds": 4.263,
-      "events_per_second": 11728.7,
-      "peak_python_mb": 3.88,
+      "duration_seconds": 4.8035,
+      "events_per_second": 10409.0,
+      "peak_python_heap_mb": 3.88,
+      "process_rss_before_mb": 63.08,
+      "process_rss_after_mb": 63.35,
+      "process_max_rss_mb": 63.02,
       "quality_status": "WARN"
     }
   ],
@@ -107,9 +131,12 @@
     "inserted": 137016,
     "rejected": 2,
     "duplicates": 1,
-    "duration_seconds": 15.5325,
-    "events_per_second": 8821.4,
-    "peak_python_mb": 5.37,
+    "duration_seconds": 16.6638,
+    "events_per_second": 8222.6,
+    "peak_python_heap_mb": 5.37,
+    "process_rss_before_mb": 63.35,
+    "process_rss_after_mb": 65.78,
+    "process_max_rss_mb": 65.16,
     "quality_status": "WARN"
   }
 }

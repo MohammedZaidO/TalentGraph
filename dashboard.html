@@ -97,6 +97,21 @@
       color: #fde68a;
       font-size: 13px;
     }
+    #notice.error {
+      background: rgba(248, 113, 113, 0.14);
+      border-color: rgba(248, 113, 113, 0.45);
+      color: #fecaca;
+    }
+    @media (max-width: 640px) {
+      main { padding: 14px 12px 36px; }
+      .brand h1 { font-size: 20px; }
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .kpi-value { font-size: 22px; }
+      .controls { width: 100%; }
+      .controls select, .controls button { flex: 1 1 auto; }
+      .tabs { gap: 6px; }
+      .tab-btn { padding: 6px 10px; font-size: 13px; }
+    }
     .kpi-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
@@ -472,6 +487,12 @@ window.resolveQ = async function(id, resolution) {
 
 async function refreshAll() {
   const source = $('source').value;
+  const refreshBtn = $('refresh-btn');
+  refreshBtn.disabled = true;
+  refreshBtn.textContent = 'Loading…';
+  $('notice').classList.remove('error');
+  $('sla-pill').className = 'badge EMPTY';
+  $('sla-pill').textContent = 'Freshness: Loading…';
   $('notice').textContent = source === 'demo'
     ? 'Synthetic demo namespace — deterministic 10,000-event dataset for reproducible validation; not real developer profiles.'
     : 'Public GitHub activity namespace (GH Archive) — activity volume is not a proxy for engineering skill or hiring suitability.';
@@ -596,7 +617,13 @@ async function refreshAll() {
 
     await Promise.all([loadDevelopers(), loadQuarantine()]);
   } catch (err) {
+    $('notice').classList.add('error');
     $('notice').textContent = 'Error loading dashboard telemetry: ' + err.message;
+    $('sla-pill').className = 'badge FAIL';
+    $('sla-pill').textContent = 'Freshness: ERROR';
+  } finally {
+    refreshBtn.disabled = false;
+    refreshBtn.textContent = 'Refresh';
   }
 }
 
