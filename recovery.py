@@ -19,72 +19,21 @@ def replay_batch(
 
     - If a prior successful run exists and supersede_existing=False, refuses safely.
     - If supersede_existing=True, transitions the prior successful run to 'superseded'
-      under an advisory lock (releasing the partial unique index runs_batch_success),
-      records an audit entry, and ingests a fresh run linked via replayed_from_run_id.
+      only after replacement evidence is validated, in the same transaction and under
+      the same advisory lock as ingestion. Failed attempts preserve the original.
     - If the latest run for (source, batch) failed, replays directly linked to that failed run.
     """
-    prior_run_id: int | None = None
-    with connect() as c:
-        c.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (source + ":" + batch,))
-        existing_success = c.execute(
-            "SELECT id FROM runs WHERE source=%s AND batch=%s AND status='success' ORDER BY id DESC LIMIT 1",
-            (source, batch),
-        ).fetchone()
-        if existing_success:
-            if not supersede_existing:
-                return {
-                    "status": "already_loaded",
-                    "existing_run_id": existing_success[0],
-                    "message": "Batch already succeeded; pass supersede_existing=True to supersede and replay.",
-                }
-            prior_run_id = existing_success[0]
-            c.execute("UPDATE runs SET status='superseded' WHERE id=%s", (prior_run_id,))
-            _log_audit(
-                c,
-                "batch_superseded",
-                source,
-                batch,
-                prior_run_id,
-                actor,
-                {"reason": "controlled_replay"},
-            )
-        else:
-            latest_failed = c.execute(
-                "SELECT id FROM runs WHERE source=%s AND batch=%s AND status='failed' ORDER BY id DESC LIMIT 1",
-                (source, batch),
-            ).fetchone()
-            if latest_failed:
-                prior_run_id = latest_failed[0]
-
-    result = ingest(
-        source,
-        batch,
-        records_factory(),
+    return ingest(
+        source, batch, None,
         ingestion_mode="replay",
         chunk_size=chunk_size,
         source_uri=source_uri,
-        replayed_from_run_id=prior_run_id,
         actor=actor,
-        parameters={"supersede_existing": supersede_existing, "replayed_from_run_id": prior_run_id},
+        parameters={"supersede_existing": supersede_existing},
         detailed=True,
+        replay_factory=records_factory,
+        supersede_existing=supersede_existing,
     )
-    with connect() as c:
-        _log_audit(
-            c,
-            "batch_replayed",
-            source,
-            batch,
-            result.get("run_id"),
-            actor,
-            {
-                "replayed_from_run_id": prior_run_id,
-                "supersede_existing": supersede_existing,
-                "inserted": result.get("inserted"),
-                "duplicates": result.get("duplicates"),
-                "rejected": result.get("rejected"),
-            },
-        )
-    return result
 
 
 def resolve_quarantine(quarantine_id: int, resolution: str = "ignored", actor: str = "operator") -> dict | None:

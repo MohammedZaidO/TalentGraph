@@ -420,6 +420,8 @@ def ingest(
     actor: str = "system",
     parameters: dict | None = None,
     detailed: bool = False,
+    replay_factory=None,
+    supersede_existing: bool = False,
 ):
     t0 = time.perf_counter()
     resolved_stream = stream_key or ("gharchive_hourly" if source == "github" else f"{source}_default")
@@ -429,8 +431,13 @@ def ingest(
 
     with connect() as c:
         c.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (source + ":" + batch,))
-        if c.execute("SELECT 1 FROM runs WHERE source=%s AND batch=%s AND status='success'", (source, batch)).fetchone():
+        existing = c.execute("SELECT id FROM runs WHERE source=%s AND batch=%s AND status='success'", (source, batch)).fetchone()
+        if existing and (replay_factory is None or not supersede_existing):
             return {"status": "already_loaded"}
+        if replay_factory is not None:
+            prior = existing or c.execute("SELECT id FROM runs WHERE source=%s AND batch=%s AND status='failed' ORDER BY id DESC LIMIT 1", (source, batch)).fetchone()
+            replayed_from_run_id = prior[0] if prior else None
+            params["replayed_from_run_id"] = replayed_from_run_id
         register_contract(c)
         run = c.execute(
             "INSERT INTO runs(source, batch, status, started) VALUES (%s, %s, 'running', clock_timestamp()) RETURNING id",
@@ -444,6 +451,8 @@ def ingest(
         max_occurred: datetime | None = None
         try:
             with c.transaction():
+                if replay_factory is not None:
+                    records = replay_factory()
                 if ingestion_mode == "row_insert":
                     received, inserted, rejected, duplicates, input_sha256, max_occurred = _ingest_row_by_row(
                         c, source=source, batch=batch, run_id=run, records=records
@@ -452,6 +461,14 @@ def ingest(
                     received, inserted, rejected, duplicates, input_sha256, max_occurred = _ingest_bulk_copy(
                         c, source=source, batch=batch, run_id=run, records=records, chunk_size=chunk_size
                     )
+                if replay_factory is not None:
+                    evidence = c.execute("SELECT (SELECT count(*) FROM events WHERE run_id=%s), (SELECT count(*) FROM rejected_records WHERE run_id=%s), (SELECT count(*) FROM duplicate_records WHERE run_id=%s)", (run, run, run)).fetchone()
+                    if received == 0 or received != inserted + rejected + duplicates or tuple(evidence) != (inserted, rejected, duplicates):
+                        raise ValueError("Replay quality gate failed")
+                    if existing:
+                        c.execute("UPDATE runs SET status='superseded' WHERE id=%s", (existing[0],))
+                        _log_audit(c, "batch_superseded", source, batch, existing[0], actor, {"replacement_run_id": run})
+                    _log_audit(c, "batch_replayed", source, batch, run, actor, {"replayed_from_run_id": replayed_from_run_id})
             status = "success"
             error = None
             error_detail = None
