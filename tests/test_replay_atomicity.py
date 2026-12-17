@@ -13,7 +13,7 @@ def test_failed_replacement_preserves_success():
         yield ("two", *row[1:])
         raise ConnectionResetError("injected")
     with pytest.raises(RuntimeError, match="ConnectionResetError"):
-        replay_batch(source, "batch", broken, supersede_existing=True)
+        replay_batch(source, "batch", broken, supersede_existing=True, max_attempts=1)
     with connect() as c:
         assert c.execute("SELECT status FROM runs WHERE id=%s", (original["run_id"],)).fetchone()[0] == "success"
         assert c.execute("SELECT count(*) FROM events WHERE source=%s", (source,)).fetchone()[0] == 1

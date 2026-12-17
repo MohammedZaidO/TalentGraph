@@ -422,6 +422,8 @@ def ingest(
     detailed: bool = False,
     replay_factory=None,
     supersede_existing: bool = False,
+    request_key: str | None = None,
+    expected_run_id: int | None = None,
 ):
     t0 = time.perf_counter()
     resolved_stream = stream_key or ("gharchive_hourly" if source == "github" else f"{source}_default")
@@ -432,6 +434,15 @@ def ingest(
     with connect() as c:
         c.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (source + ":" + batch,))
         existing = c.execute("SELECT id FROM runs WHERE source=%s AND batch=%s AND status='success'", (source, batch)).fetchone()
+        fingerprint = json.dumps([supersede_existing, expected_run_id, source_uri, chunk_size])
+        if request_key is not None:
+            cached = c.execute("SELECT fingerprint,result FROM recovery_requests WHERE source=%s AND batch=%s AND request_key=%s", (source,batch,request_key)).fetchone()
+            if cached:
+                if cached[0] != fingerprint:
+                    raise ValueError("Idempotency key reused with different parameters")
+                return cached[1]
+        if expected_run_id is not None and (not existing or existing[0] != expected_run_id):
+            raise ValueError("Stale recovery request")
         if existing and (replay_factory is None or not supersede_existing):
             return {"status": "already_loaded"}
         if replay_factory is not None:
@@ -529,6 +540,10 @@ def ingest(
                 actor,
                 {"error": error, "detail": error_detail, "received_before_failure": received},
             )
+
+        if status == "success" and request_key is not None:
+            result = {"run_id":run,"status":status,"source":source,"batch":batch,"received":received,"inserted":inserted,"rejected":rejected,"duplicates":duplicates,"input_sha256":input_sha256,"ingestion_mode":ingestion_mode,"replayed_from_run_id":replayed_from_run_id,"duration_seconds":round(time.perf_counter()-t0,4)}
+            c.execute("INSERT INTO recovery_requests(source,batch,request_key,fingerprint,result) VALUES (%s,%s,%s,%s,%s::jsonb)", (source,batch,request_key,fingerprint,json.dumps(result)))
 
     if status == "failed":
         raise RuntimeError(error)

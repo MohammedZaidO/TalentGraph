@@ -1,4 +1,6 @@
 import json
+import time
+import random
 from datetime import datetime, timezone
 
 from pipeline import _log_audit, connect, ingest
@@ -13,6 +15,9 @@ def replay_batch(
     actor: str = "operator",
     source_uri: str | None = None,
     chunk_size: int = 10000,
+    request_key: str | None = None,
+    expected_run_id: int | None = None,
+    max_attempts: int = 3,
 ) -> dict:
     """
     Controlled, auditable batch replay.
@@ -23,17 +28,24 @@ def replay_batch(
       the same advisory lock as ingestion. Failed attempts preserve the original.
     - If the latest run for (source, batch) failed, replays directly linked to that failed run.
     """
-    return ingest(
-        source, batch, None,
-        ingestion_mode="replay",
-        chunk_size=chunk_size,
-        source_uri=source_uri,
-        actor=actor,
-        parameters={"supersede_existing": supersede_existing},
-        detailed=True,
-        replay_factory=records_factory,
-        supersede_existing=supersede_existing,
-    )
+    if not 1 <= max_attempts <= 5:
+        raise ValueError("max_attempts must be between 1 and 5")
+    if request_key is not None and not 1 <= len(request_key) <= 200:
+        raise ValueError("Invalid request key")
+    for attempt in range(max_attempts):
+        try:
+            return ingest(
+                source, batch, None, ingestion_mode="replay",
+                chunk_size=chunk_size, source_uri=source_uri, actor=actor,
+                parameters={"supersede_existing": supersede_existing},
+                detailed=True, replay_factory=records_factory,
+                supersede_existing=supersede_existing, request_key=request_key,
+                expected_run_id=expected_run_id,
+            )
+        except RuntimeError as exc:
+            if str(exc) not in {"ConnectionResetError", "TimeoutError", "ConnectionError", "ReadTimeout", "ConnectTimeout"} or attempt + 1 == max_attempts:
+                raise
+            time.sleep(min(2 ** attempt, 8) + random.uniform(0, 0.25))
 
 
 def resolve_quarantine(quarantine_id: int, resolution: str = "ignored", actor: str = "operator") -> dict | None:

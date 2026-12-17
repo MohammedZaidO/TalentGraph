@@ -172,3 +172,9 @@ SELECT
     max(occurred) AS last_seen
 FROM events
 GROUP BY 1, 2;
+
+CREATE TABLE IF NOT EXISTS recovery_requests (
+ source text NOT NULL, batch text NOT NULL, request_key text NOT NULL,
+ fingerprint text NOT NULL, result jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(source,batch,request_key)
+);
